@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# uvsetup - Create a uv venv on local disk (~/.venvs/) and symlink it into the project.
+#           Also sets up direnv for auto-activation.
+#
+# Usage:
+#   uvsetup                     # auto-detect python version from pyproject.toml
+#   uvsetup 3.12                # explicit python version
+#   uvsetup 3.10 myproject      # explicit version and venv name
+
+set -euo pipefail
+
+PROJECT_DIR="$(pwd)"
+PYPROJECT="$PROJECT_DIR/pyproject.toml"
+VENVS_HOME="$HOME/.venvs"
+
+# --- Determine venv name (default: directory name) ---
+VENV_NAME="${2:-$(basename "$PROJECT_DIR")}"
+
+# --- Determine Python version ---
+if [[ -n "${1:-}" ]]; then
+    PYTHON_VERSION="$1"
+else
+    # Try to extract from pyproject.toml requires-python
+    if [[ -f "$PYPROJECT" ]]; then
+        # Grab the minimum version from requires-python, e.g. ">=3.10" -> "3.10"
+        PYTHON_VERSION=$(grep -oP 'requires-python\s*=\s*"[^"]*' "$PYPROJECT" \
+            | grep -oP '\d+\.\d+' | head -1)
+    fi
+    if [[ -z "${PYTHON_VERSION:-}" ]]; then
+        echo "Could not detect Python version. Usage: uvsetup <python-version> [venv-name]"
+        exit 1
+    fi
+fi
+
+VENV_PATH="$VENVS_HOME/$VENV_NAME"
+
+echo "Project:  $PROJECT_DIR"
+echo "Venv:     $VENV_PATH"
+echo "Python:   $PYTHON_VERSION"
+echo ""
+
+# --- Create venv ---
+mkdir -p "$VENVS_HOME"
+
+if [[ -d "$VENV_PATH" ]]; then
+    read -rp "Venv $VENV_PATH already exists. Recreate? [y/N] " yn
+    case "$yn" in
+        [Yy]*) rm -rf "$VENV_PATH" ;;
+        *) echo "Keeping existing venv." ;;
+    esac
+fi
+
+if [[ ! -d "$VENV_PATH" ]]; then
+    uv venv -p "$PYTHON_VERSION" "$VENV_PATH"
+fi
+
+# --- Symlink .venv into project ---
+if [[ -e "$PROJECT_DIR/.venv" || -L "$PROJECT_DIR/.venv" ]]; then
+    rm -rf "$PROJECT_DIR/.venv"
+fi
+ln -s "$VENV_PATH" "$PROJECT_DIR/.venv"
+echo "Symlinked .venv -> $VENV_PATH"
+
+# --- Setup direnv ---
+if ! command -v direnv &>/dev/null; then
+    echo "Warning: direnv not found in PATH. Install it or add ~/.local/bin to PATH."
+fi
+
+if [[ ! -f "$PROJECT_DIR/.envrc" ]]; then
+    echo 'source .venv/bin/activate' > "$PROJECT_DIR/.envrc"
+    echo "Created .envrc"
+else
+    echo ".envrc already exists, skipping"
+fi
+
+direnv allow "$PROJECT_DIR" 2>/dev/null || true
+
+echo ""
+echo "Done! cd into $PROJECT_DIR to auto-activate, or run:"
+echo "  source $VENV_PATH/bin/activate"
